@@ -12,7 +12,9 @@ const ErrorText = ({ message }: ErrorTextProps): React.ReactElement | null => {
   return (
     <View style={styles.container}>
       <Flaticon name="warning" size={16} color="#FF3B30" noFade />
-      <Text style={styles.text}>{message}</Text>
+      <Text style={styles.text} maxFontSizeMultiplier={1.3}>
+        {message}
+      </Text>
     </View>
   );
 };
@@ -29,6 +31,7 @@ const styles = StyleSheet.create({
     color: "#FF3B30",
     fontSize: 12,
     marginLeft: 6,
+    flex: 1,
     fontFamily: "Helvetica-three",
   },
 });

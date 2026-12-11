@@ -17,12 +17,13 @@ import Flaticon from "../components/Flaticon";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import {
   ProductService,
+  DuplicateQRCodeError,
   type CreateProductDto,
   type UpdateProductDto,
 } from "../services/ProductService";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/types";
-import { formatDateMMDDYYYY } from "../utils/date";
+import { formatDateMMDDYYYY, parseMMDDYYYY } from "../utils/date";
 
 const CATEGORIES = ["Supplies", "Equipment", "Furniture"];
 const UNITS = ["Piece", "Box", "Pack"];
@@ -34,18 +35,41 @@ export default function AddProductScreen({ route, navigation }: Props) {
     route.params?.scannedCode || route.params?.scannedQr || "";
   const editProduct = route.params?.editProduct || null;
   const isEditMode = !!editProduct;
+  // When adding from a scan, the scanned QR value IS the asset code, so it
+  // is pre-filled and locked to keep the two from diverging.
+  const isAssetCodeLocked = !isEditMode && !!scannedCode;
+
+  // Drop legacy placeholder values ("N/A", "Uncategorized", …) that earlier
+  // versions could write back, so the user must pick a real value.
+  const initialPurchaseDate =
+    editProduct?.purchaseDate && parseMMDDYYYY(editProduct.purchaseDate)
+      ? editProduct.purchaseDate
+      : "";
+  const initialCategory = CATEGORIES.includes(editProduct?.category ?? "")
+    ? editProduct!.category
+    : "";
+  const initialUnit = UNITS.includes(editProduct?.unit ?? "")
+    ? editProduct!.unit
+    : "";
+
   const [itemName, setItemName] = useState(editProduct?.itemName || "");
-  const [assetCode, setAssetCode] = useState(editProduct?.assetCode || "");
-  const [brand, setBrand] = useState(editProduct?.brand || "");
-  const [category, setCategory] = useState(editProduct?.category || "");
-  const [isCategoryOpen, setIsCategoryOpen] = useState(false);
-  const [unit, setUnit] = useState(editProduct?.unit || "");
-  const [isUnitOpen, setIsUnitOpen] = useState(false);
-  const [date, setDate] = useState(new Date());
-  const [purchaseDate, setPurchaseDate] = useState(
-    editProduct?.purchaseDate || "",
+  const [assetCode, setAssetCode] = useState(
+    editProduct?.assetCode || scannedCode,
   );
-  const [location, setLocation] = useState(editProduct?.location || "");
+  const [brand, setBrand] = useState(editProduct?.brand || "");
+  const [category, setCategory] = useState(initialCategory);
+  const [isCategoryOpen, setIsCategoryOpen] = useState(false);
+  const [unit, setUnit] = useState(initialUnit);
+  const [isUnitOpen, setIsUnitOpen] = useState(false);
+  const [date, setDate] = useState(
+    () => parseMMDDYYYY(initialPurchaseDate) ?? new Date(),
+  );
+  const [purchaseDate, setPurchaseDate] = useState(initialPurchaseDate);
+  const [location, setLocation] = useState(
+    editProduct?.location && editProduct.location !== "N/A"
+      ? editProduct.location
+      : "",
+  );
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -175,11 +199,21 @@ export default function AddProductScreen({ route, navigation }: Props) {
         );
         return;
       }
-      const qrExists = await ProductService.isQRCodeTaken(scannedCode);
+      const [qrExists, assetExists] = await Promise.all([
+        ProductService.isQRCodeTaken(scannedCode),
+        ProductService.isAssetCodeTaken(cleanAssetCode),
+      ]);
       if (qrExists) {
         Alert.alert(
           "Duplicate Identifier",
           "This QR code has already been assigned to a product in the inventory.",
+        );
+        return;
+      }
+      if (assetExists) {
+        Alert.alert(
+          "Duplicate Asset Code",
+          "Another product already uses this asset code.",
         );
         return;
       }
@@ -194,19 +228,33 @@ export default function AddProductScreen({ route, navigation }: Props) {
         location: cleanLocation,
       };
       const docRef = await ProductService.saveProduct(newProduct);
-      console.log("Document successfully indexed: ", docRef.id);
+      const savedProduct = { id: docRef.id, ...newProduct };
       Alert.alert(
         "Asset Saved",
         `"${cleanItemName}" has been successfully added to your inventory.`,
         [
           {
-            text: "Scan another QR",
-            onPress: () => navigation.navigate("QRScannerScreen"),
+            text: "Done",
+            style: "cancel",
+            onPress: () => navigation.navigate("Dashboard"),
+          },
+          {
+            text: "View Product",
+            onPress: () =>
+              navigation.replace("ProductDetailsPreview", {
+                product: savedProduct,
+              }),
+          },
+          {
+            text: "Scan Another",
+            // replace (not navigate) so scanners don't stack up
+            onPress: () => navigation.replace("QRScannerScreen"),
           },
         ],
+        { cancelable: false },
       );
       setItemName("");
-      setAssetCode("");
+      setAssetCode(isAssetCodeLocked ? scannedCode : "");
       setBrand("");
       setCategory("");
       setUnit("");
@@ -214,6 +262,13 @@ export default function AddProductScreen({ route, navigation }: Props) {
       setLocation("");
     } catch (error) {
       console.error("Cloud registry failure: ", error);
+      if (error instanceof DuplicateQRCodeError) {
+        Alert.alert(
+          "Duplicate Identifier",
+          "This QR code was just assigned to another product.",
+        );
+        return;
+      }
       Alert.alert(
         "Database Error",
         "Unable to transmit document data at this time.",
@@ -234,15 +289,21 @@ export default function AddProductScreen({ route, navigation }: Props) {
           <TouchableOpacity
             onPress={() => navigation.goBack()}
             style={styles.headerBtn}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
           >
             <Flaticon name="back" size={24} color="#8A8A8F" />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>
+          <Text style={styles.headerTitle} maxFontSizeMultiplier={1.3}>
             {isEditMode ? "Edit Product" : "Add Product"}
           </Text>
           <TouchableOpacity
             onPress={() => navigation.navigate("Dashboard")}
             style={styles.headerBtn}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Go to dashboard"
           >
             <Flaticon name="house" size={24} color="#8A8A8F" />
           </TouchableOpacity>
@@ -254,12 +315,13 @@ export default function AddProductScreen({ route, navigation }: Props) {
         >
           {/* Item Name Input */}
           <View style={styles.formGroup}>
-            <Text style={styles.fieldLabel}>Item Name</Text>
+            <Text style={styles.fieldLabel}>Item Name *</Text>
             <View style={styles.inputWrapper}>
               <TextInput
+                maxFontSizeMultiplier={1.3}
                 style={styles.inputField}
-                placeholder="LAPTOP"
-                placeholderTextColor="#AEAEB2"
+                placeholder="e.g. Laptop"
+                placeholderTextColor="#76767C"
                 value={itemName}
                 onChangeText={setItemName}
                 maxLength={50}
@@ -270,26 +332,33 @@ export default function AddProductScreen({ route, navigation }: Props) {
 
           {/* Asset Code Input */}
           <View style={styles.formGroup}>
-            <Text style={styles.fieldLabel}>Asset Code</Text>
+            <Text style={styles.fieldLabel}>
+              Asset Code *{isAssetCodeLocked ? " (from scanned QR)" : ""}
+            </Text>
             <View style={styles.inputWrapper}>
               <TextInput
+                maxFontSizeMultiplier={1.3}
                 style={styles.inputField}
                 placeholder="ASYA-1234"
-                placeholderTextColor="#AEAEB2"
+                placeholderTextColor="#76767C"
                 value={assetCode}
                 onChangeText={setAssetCode}
+                editable={!isAssetCodeLocked}
+                autoCapitalize="characters"
+                autoCorrect={false}
               />
             </View>
           </View>
 
           {/* Brand Input */}
           <View style={styles.formGroup}>
-            <Text style={styles.fieldLabel}>Brand</Text>
+            <Text style={styles.fieldLabel}>Brand (optional)</Text>
             <View style={styles.inputWrapper}>
               <TextInput
+                maxFontSizeMultiplier={1.3}
                 style={styles.inputField}
                 placeholder="ASUS"
-                placeholderTextColor="#AEAEB2"
+                placeholderTextColor="#76767C"
                 value={brand}
                 onChangeText={setBrand}
               />
@@ -298,7 +367,7 @@ export default function AddProductScreen({ route, navigation }: Props) {
 
           {/* Category Dropdown Selection */}
           <View style={styles.formGroup}>
-            <Text style={styles.fieldLabel}>Category</Text>
+            <Text style={styles.fieldLabel}>Category *</Text>
             <View style={styles.dropdownContainer}>
               <TouchableOpacity
                 style={[
@@ -312,9 +381,10 @@ export default function AddProductScreen({ route, navigation }: Props) {
                 }}
               >
                 <Text
+                  maxFontSizeMultiplier={1.3}
                   style={[
                     styles.dropdownText,
-                    { color: category ? "#1C1C1E" : "#AEAEB2" },
+                    { color: category ? "#1C1C1E" : "#76767C" },
                   ]}
                 >
                   {category || "Select Category"}
@@ -367,7 +437,7 @@ export default function AddProductScreen({ route, navigation }: Props) {
 
           {/* Unit of Measurement Dropdown */}
           <View style={styles.formGroup}>
-            <Text style={styles.fieldLabel}>Unit of Measurement</Text>
+            <Text style={styles.fieldLabel}>Unit of Measurement *</Text>
             <View style={[styles.dropdownContainer, { zIndex: 90 }]}>
               <TouchableOpacity
                 style={[
@@ -381,9 +451,10 @@ export default function AddProductScreen({ route, navigation }: Props) {
                 }}
               >
                 <Text
+                  maxFontSizeMultiplier={1.3}
                   style={[
                     styles.dropdownText,
-                    { color: unit ? "#1C1C1E" : "#AEAEB2" },
+                    { color: unit ? "#1C1C1E" : "#76767C" },
                   ]}
                 >
                   {unit || "Select Unit"}
@@ -436,7 +507,7 @@ export default function AddProductScreen({ route, navigation }: Props) {
 
           {/* Date of Purchase Selection */}
           <View style={styles.formGroup}>
-            <Text style={styles.fieldLabel}>Date of Purchase</Text>
+            <Text style={styles.fieldLabel}>Date of Purchase *</Text>
             <TouchableOpacity
               style={styles.inputWrapper}
               activeOpacity={0.8}
@@ -448,9 +519,10 @@ export default function AddProductScreen({ route, navigation }: Props) {
               }}
             >
               <Text
+                maxFontSizeMultiplier={1.3}
                 style={[
                   styles.dropdownText,
-                  { color: purchaseDate ? "#1C1C1E" : "#AEAEB2" },
+                  { color: purchaseDate ? "#1C1C1E" : "#76767C" },
                 ]}
               >
                 {purchaseDate || "mm/dd/yyyy"}
@@ -467,16 +539,39 @@ export default function AddProductScreen({ route, navigation }: Props) {
                 onDismiss={handleDismiss}
               />
             )}
+            {/* The inline iOS spinner never dismisses itself — give it a Done. */}
+            {showDatePicker && Platform.OS === "ios" && (
+              <TouchableOpacity
+                onPress={() => {
+                  if (!purchaseDate) setPurchaseDate(formatDateMMDDYYYY(date));
+                  setShowDatePicker(false);
+                }}
+                style={{ alignSelf: "flex-end", padding: 10 }}
+                accessibilityRole="button"
+                accessibilityLabel="Done choosing date"
+              >
+                <Text
+                  style={{
+                    color: "#3A3F47",
+                    fontSize: 16,
+                    fontFamily: "Helvetica-one",
+                  }}
+                >
+                  Done
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           {/* Location Input */}
           <View style={styles.formGroup}>
-            <Text style={styles.fieldLabel}>Location</Text>
+            <Text style={styles.fieldLabel}>Location *</Text>
             <View style={styles.inputWrapper}>
               <TextInput
+                maxFontSizeMultiplier={1.3}
                 style={styles.inputField}
-                placeholder="GLAS, A PLACE"
-                placeholderTextColor="#AEAEB2"
+                placeholder="e.g. Storage Room, 3F"
+                placeholderTextColor="#76767C"
                 value={location}
                 onChangeText={setLocation}
               />
@@ -496,7 +591,7 @@ export default function AddProductScreen({ route, navigation }: Props) {
             {isSubmitting ? (
               <ActivityIndicator color="#FFFFFF" size="small" />
             ) : (
-              <Text style={styles.submitButtonText}>
+              <Text style={styles.submitButtonText} maxFontSizeMultiplier={1.3}>
                 {isEditMode ? "Update Product" : "Add Product"}
               </Text>
             )}
@@ -530,7 +625,7 @@ const styles = StyleSheet.create({
     marginHorizontal: 24,
     marginBottom: 20,
   },
-  scrollContent: { paddingHorizontal: 32, paddingBottom: 40 },
+  scrollContent: { paddingHorizontal: 32, paddingBottom: 40, width: "100%", maxWidth: 520, alignSelf: "center"  },
   formGroup: { marginBottom: 18 },
   fieldLabel: {
     fontSize: 14,
@@ -545,7 +640,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#AEAEB2",
     borderRadius: 25,
-    height: 50,
+    minHeight: 50,
     paddingHorizontal: 20,
     backgroundColor: "#FFFFFF",
   },
@@ -554,6 +649,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontFamily: "Helvetica-three",
     color: "#1C1C1E",
+    paddingVertical: 12,
   },
   counterText: {
     fontSize: 13,
@@ -564,10 +660,13 @@ const styles = StyleSheet.create({
   dropdownText: {
     fontSize: 15,
     fontFamily: "Helvetica-three",
+    flex: 1,
+    paddingVertical: 12,
   },
   submitButton: {
     backgroundColor: "#6C7075",
-    height: 50,
+    minHeight: 50,
+    paddingVertical: 12,
     borderRadius: 25,
     alignItems: "center",
     justifyContent: "center",
@@ -583,7 +682,9 @@ const styles = StyleSheet.create({
   inputWrapperActive: { borderColor: "#8A8A8F" },
   dropdownPanel: {
     position: "absolute",
-    top: 56,
+    // Below the field at any height (fields grow with large text).
+    top: "100%",
+    marginTop: 6,
     left: 0,
     right: 0,
     backgroundColor: "#FFFFFF",

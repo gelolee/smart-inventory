@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from "react";
 import {
   View,
+  useWindowDimensions,
   Text,
   StyleSheet,
   TouchableOpacity,
   Animated,
-  Dimensions,
   ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -14,10 +14,13 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/types";
 import { useAuth } from "../hooks/useAuth";
-import { useScanner } from "../hooks/useScanner";
+import { useScanner, type TargetRect } from "../hooks/useScanner";
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
-const TARGET_SIZE = 240;
+// The scan frame is 60% of the screen width, kept between these bounds:
+// ~240pt on phones (as before), up to 320pt on tablets.
+const MIN_TARGET_SIZE = 240;
+const MAX_TARGET_SIZE = 320;
+const TARGET_WIDTH_RATIO = 0.6;
 
 type Props = NativeStackScreenProps<RootStackParamList, "QRScannerScreen">;
 
@@ -25,11 +28,25 @@ export default function ScannerScreen({ navigation }: Props) {
   const [permission, requestPermission] = useCameraPermissions();
   const [animationValue] = useState(new Animated.Value(0));
   const { isAdmin } = useAuth();
+  const { width: windowWidth } = useWindowDimensions();
+  const targetSize = Math.round(
+    Math.min(
+      Math.max(windowWidth * TARGET_WIDTH_RATIO, MIN_TARGET_SIZE),
+      MAX_TARGET_SIZE,
+    ),
+  );
+  // Frame position within the overlay (which shares the CameraView's
+  // coordinate space): row offset from the top, square offset within the row.
+  const [rowY, setRowY] = useState<number | null>(null);
+  const [squareX, setSquareX] = useState<number | null>(null);
+  const targetRect: TargetRect | null =
+    rowY === null || squareX === null
+      ? null
+      : { x: squareX, y: rowY, width: targetSize, height: targetSize };
 
   const { scanned, guideText, isAligned, isCheckingDB, handleBarcodeScanned } =
     useScanner({
-      screenWidth: SCREEN_WIDTH,
-      screenHeight: SCREEN_HEIGHT,
+      targetRect,
       isAdmin,
       onNavigateToRegister: (scannedCode) =>
         navigation.replace("RegisterProduct", { scannedCode }),
@@ -58,7 +75,7 @@ export default function ScannerScreen({ navigation }: Props) {
 
   const laserTranslateY = animationValue.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, TARGET_SIZE - 20],
+    outputRange: [0, targetSize - 20],
   });
 
   if (!permission) {
@@ -101,6 +118,8 @@ export default function ScannerScreen({ navigation }: Props) {
             <TouchableOpacity
               onPress={() => navigation.navigate("Dashboard")}
               style={styles.backButton}
+              accessibilityRole="button"
+              accessibilityLabel="Close scanner"
             >
               <Feather name="x" size={26} color="#FFFFFF" />
             </TouchableOpacity>
@@ -109,9 +128,18 @@ export default function ScannerScreen({ navigation }: Props) {
           </SafeAreaView>
         </View>
 
-        <View style={styles.centerRow}>
+        <View
+          style={[styles.centerRow, { height: targetSize }]}
+          onLayout={(e) => setRowY(e.nativeEvent.layout.y)}
+        >
           <View style={styles.sideMask} />
-          <View style={styles.targetSquare}>
+          <View
+            style={[
+              styles.targetSquare,
+              { width: targetSize, height: targetSize },
+            ]}
+            onLayout={(e) => setSquareX(e.nativeEvent.layout.x)}
+          >
             <Animated.View
               style={[
                 styles.laserLine,
@@ -230,11 +258,9 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     letterSpacing: 0.5,
   },
-  centerRow: { flexDirection: "row", height: TARGET_SIZE },
+  centerRow: { flexDirection: "row" },
   sideMask: { flex: 1, backgroundColor: "rgba(0, 0, 0, 0.65)" },
   targetSquare: {
-    width: TARGET_SIZE,
-    height: TARGET_SIZE,
     position: "relative",
     backgroundColor: "transparent",
   },

@@ -12,12 +12,22 @@ import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import * as XLSX from "xlsx";
 import Flaticon from "../components/Flaticon";
-import { db } from "../config/firebase";
-import { collection, getDocs, orderBy, query } from "firebase/firestore";
+import { ProductService } from "../services/ProductService";
+import type { Product } from "../types/Product";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/types";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Inventory">;
+
+/** Firestore Timestamp → "YYYY-MM-DD HH:mm" (local time) for the spreadsheet. */
+function formatCreatedAt(createdAt: Product["createdAt"] | undefined): string {
+  const date = createdAt?.toDate?.();
+  if (!date) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
+    date.getDate(),
+  )} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
 export default function InventoryScreen({ navigation }: Props) {
   const [isExporting, setIsExporting] = useState(false);
@@ -26,31 +36,27 @@ export default function InventoryScreen({ navigation }: Props) {
     if (isExporting) return;
     setIsExporting(true);
 
+    let file: File | null = null;
     try {
       // 1. Pull every product — full export, not paginated
-      const productsRef = collection(db as any, "products");
-      const q = query(productsRef, orderBy("createdAt", "desc"));
-      const snapshot = await getDocs(q);
+      const products = await ProductService.getProducts();
 
-      if (snapshot.empty) {
+      if (products.length === 0) {
         Alert.alert("No Data", "There are no products to export yet.");
         return;
       }
 
-      const rows = snapshot.docs.map((docSnap) => {
-        const data = docSnap.data();
-        return {
-          "Asset Code": data.assetCode || "",
-          "Item Name": data.itemName || "",
-          Brand: data.brand || "",
-          Category: data.category || "",
-          Unit: data.unit || "",
-          Location: data.location || "",
-          "Purchase Date": data.purchaseDate || "",
-          "QR Code": data.qrCode || data.qrValue || "",
-          "Created At": data.createdAt || "",
-        };
-      });
+      const rows = products.map((p) => ({
+        "Asset Code": p.assetCode || "",
+        "Item Name": p.itemName || "",
+        Brand: p.brand || "",
+        Category: p.category || "",
+        Unit: p.unit || "",
+        Location: p.location || "",
+        "Purchase Date": p.purchaseDate || "",
+        "QR Code": p.qrCode || "",
+        "Created At": formatCreatedAt(p.createdAt),
+      }));
 
       // 2. Build the workbook
       const worksheet = XLSX.utils.json_to_sheet(rows);
@@ -63,10 +69,11 @@ export default function InventoryScreen({ navigation }: Props) {
         bookType: "xlsx",
       });
 
-      const file = new File(
-        Paths.document,
-        `inventory_export_${Date.now()}.xlsx`,
-      );
+      // Cache dir: the OS reclaims it, so exports don't pile up on device.
+      // (Not deleted right after sharing: some receiving apps, e.g. mail
+      // clients, read the file later.)
+      file = new File(Paths.cache, `inventory_export_${Date.now()}.xlsx`);
+      file.create();
       file.write(base64, { encoding: "base64" });
       const fileUri = file.uri;
 
@@ -82,9 +89,14 @@ export default function InventoryScreen({ navigation }: Props) {
       } else {
         Alert.alert("Sharing Unavailable", `File saved to: ${fileUri}`);
       }
+      file = null; // success: keep it
     } catch (error) {
       console.error("Export failed:", error);
       Alert.alert("Export Failed", "Something went wrong generating the file.");
+      // Failed export: remove the partial file.
+      try {
+        if (file?.exists) file.delete();
+      } catch {}
     } finally {
       setIsExporting(false);
     }
@@ -96,13 +108,19 @@ export default function InventoryScreen({ navigation }: Props) {
         <TouchableOpacity
           onPress={() => navigation.goBack()}
           style={styles.headerBtn}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
         >
           <Flaticon name="back" size={22} color="#8A8A8F" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Inventory</Text>
+        <Text style={styles.headerTitle} maxFontSizeMultiplier={1.3}>Export Inventory</Text>
         <TouchableOpacity
           onPress={() => navigation.navigate("Dashboard")}
           style={styles.headerBtn}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Go to dashboard"
         >
           <Flaticon name="house" size={22} color="#8A8A8F" />
         </TouchableOpacity>
@@ -126,7 +144,7 @@ export default function InventoryScreen({ navigation }: Props) {
           {isExporting ? (
             <ActivityIndicator color="#FFFFFF" size="small" />
           ) : (
-            <Text style={styles.exportButtonText}>Export to Excel</Text>
+            <Text style={styles.exportButtonText} maxFontSizeMultiplier={1.3}>Export to Excel</Text>
           )}
         </TouchableOpacity>
       </View>
@@ -173,7 +191,8 @@ const styles = StyleSheet.create({
   },
   exportButton: {
     backgroundColor: "#6C7075",
-    height: 50,
+    minHeight: 50,
+    paddingVertical: 12,
     borderRadius: 25,
     paddingHorizontal: 32,
     alignItems: "center",
