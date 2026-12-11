@@ -585,6 +585,8 @@ export default function AddProductScreen({ route, navigation }: Props) {
               (isSubmitting || !isFormValid) && { opacity: 0.6 },
             ]}
             onPress={handleAddProduct}
+            accessibilityRole="button"
+            accessibilityLabel={isEditMode ? "Update Product" : "Add Product"}
             activeOpacity={0.8}
             disabled={isSubmitting || !isFormValid}
           >
