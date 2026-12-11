@@ -1,10 +1,9 @@
 import { db } from "../config/firebase";
 import {
   collection,
-  addDoc,
   getDocs,
-  deleteDoc,
   doc,
+  runTransaction,
   onSnapshot,
   query,
   orderBy,
@@ -37,6 +36,13 @@ export interface UpdateProductDto {
 }
 
 const PRODUCTS_COLLECTION = "products";
+
+export class DuplicateQRCodeError extends Error {
+  constructor() {
+    super("This QR code is already assigned to a product.");
+    this.name = "DuplicateQRCodeError";
+  }
+}
 
 function mapDocToProduct(docSnapshot: any): Product {
   const data = docSnapshot.data();
@@ -118,32 +124,26 @@ export const ProductService = {
     return querySnapshot.docs.map(mapDocToProduct);
   },
 
+  /**
+   * Creates the product with its QR code as the document ID, inside a
+   * transaction. If two admins register the same QR at the same moment, only
+   * one succeeds; the other gets DuplicateQRCodeError. (Older products keep
+   * their auto IDs — callers should still run isQRCodeTaken first.)
+   */
   saveProduct: async (product: CreateProductDto) => {
     try {
-      const productsRef = collection(db, PRODUCTS_COLLECTION);
-      return await addDoc(productsRef, {
-        ...product,
-        createdAt: serverTimestamp(),
+      const productRef = doc(db, PRODUCTS_COLLECTION, product.qrCode);
+      await runTransaction(db, async (tx) => {
+        const existing = await tx.get(productRef);
+        if (existing.exists()) {
+          throw new DuplicateQRCodeError();
+        }
+        tx.set(productRef, { ...product, createdAt: serverTimestamp() });
       });
+      return productRef;
     } catch (error) {
       console.error("Firebase save error:", error);
       throw error;
-    }
-  },
-
-  // ⚠️ DESTRUCTIVE: Deletes ALL products permanently. Admin-only via Firestore
-  // Security Rules, but callers must still gate this behind an explicit
-  // confirmation dialog — there is no undo.
-  clearAll: async (): Promise<void> => {
-    try {
-      const productsRef = collection(db, PRODUCTS_COLLECTION);
-      const querySnapshot = await getDocs(productsRef);
-      const deletePromises = querySnapshot.docs.map((docSnapshot) =>
-        deleteDoc(doc(db, PRODUCTS_COLLECTION, docSnapshot.id)),
-      );
-      await Promise.all(deletePromises);
-    } catch (error) {
-      console.error("Firebase batch delete error:", error);
     }
   },
 };
