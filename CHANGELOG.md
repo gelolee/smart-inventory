@@ -25,8 +25,11 @@
 
 ### Security
 
-- Admin-only actions (adding/editing products, generating QR codes) are now enforced by Firestore security rules on the server, not only hidden in the app.
-- QR codes and creation dates can no longer be changed after a product is registered.
+- Firestore security rules are now kept in the repo (`firestore.rules`). Admin-only writes were already enforced on the server; the new rules add:
+  - one product per QR code (the QR code is the product's document ID),
+  - required fields and a server timestamp on new products,
+  - QR codes and creation dates can't be changed after registration,
+  - the issued-codes list (`generatedCodes`) is readable by admins only.
 
 ### Removed
 
@@ -34,10 +37,12 @@
 
 ### Deployment notes (admins)
 
+Order matters: the **current** live rules work with both 1.0.0 and 1.1.0, but the **new** rules block adding products from 1.0.0. Publish the new rules last.
+
 1. Make sure every user has a role in Firestore `users/{uid}`: `role: "admin"` or `role: "staff"`. Users without a role can view products but see a "contact an administrator" message.
-2. Deploy the rules: `firebase deploy --only firestore:rules`.
-3. Version 1.0.0 of the app cannot add products once the new rules are live (it saves products in the old format). Viewing and scanning still work. Ask admins to update to 1.1.0.
-4. Ship as a new store build (`eas build --platform all --profile production`). An over-the-air update is not enough: the Android permissions changed.
+2. Ship 1.1.0 as a new store build (`eas build --platform all --profile production`). An over-the-air update is not enough: the Android permissions changed.
+3. Once all admins are on 1.1.0, publish `firestore.rules` (Firebase console → Firestore → Rules → paste → Publish, or `firebase deploy --only firestore:rules`).
+4. If anything is denied unexpectedly, restore the previous rules from the Rules tab's version history.
 
 ### For developers
 
