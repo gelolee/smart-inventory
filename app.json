@@ -23,7 +23,9 @@
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [
-        "android.permission.CAMERA",
+        "android.permission.CAMERA"
+      ],
+      "blockedPermissions": [
         "android.permission.RECORD_AUDIO"
       ],
       "package": "com.acmarriott.smartinventory"
@@ -48,7 +50,8 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "This app needs camera access to scan QR codes for inventory tracking."
+          "cameraPermission": "This app needs camera access to scan QR codes for inventory tracking.",
+          "recordAudioAndroid": false
         }
       ],
       "expo-video"
