@@ -50,18 +50,21 @@ export default function ProductDetailsPreview({ route, navigation }: Props) {
     }
   };
 
+  // Pass the raw stored values, not the display fallbacks above — otherwise
+  // placeholders like "N/A" / "Uncategorized" get written back on save.
   const handleEdit = () => {
     navigation.navigate("RegisterProduct", {
       editProduct: {
         id: productId,
-        itemName,
-        assetCode,
-        brand,
-        category,
-        unit,
-        purchaseDate,
-        location,
-        qrCode,
+        itemName: product.itemName ?? "",
+        assetCode: product.assetCode ?? "",
+        brand: product.brand ?? "",
+        category: product.category ?? "",
+        unit: product.unit ?? "",
+        purchaseDate: product.purchaseDate ?? "",
+        location: product.location ?? "",
+        qrCode: product.qrCode,
+        qrValue: product.qrValue,
       },
     });
   };
@@ -73,19 +76,31 @@ export default function ProductDetailsPreview({ route, navigation }: Props) {
         <TouchableOpacity
           onPress={() => navigation.goBack()}
           style={styles.headerBtn}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
         >
           <Flaticon name="back" size={22} color="#8A8A8F" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Product Details</Text>
+        <Text style={styles.headerTitle} maxFontSizeMultiplier={1.3}>Product Details</Text>
 
         {isAdmin ? (
-          <TouchableOpacity onPress={handleEdit} style={styles.headerBtn}>
+          <TouchableOpacity
+            onPress={handleEdit}
+            style={styles.headerBtn}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Edit product"
+          >
             <Feather name="edit-2" size={20} color="#8A8A8F" />
           </TouchableOpacity>
         ) : (
           <TouchableOpacity
             onPress={handleShareDetails}
             style={styles.headerBtn}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Share product details"
           >
             <Feather name="share-2" size={20} color="#8A8A8F" />
           </TouchableOpacity>
@@ -168,7 +183,7 @@ export default function ProductDetailsPreview({ route, navigation }: Props) {
           onPress={() => navigation.goBack()}
           activeOpacity={0.8}
         >
-          <Text style={styles.doneButtonText}>Back to Products</Text>
+          <Text style={styles.doneButtonText} maxFontSizeMultiplier={1.3}>Done</Text>
         </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
@@ -197,7 +212,7 @@ const styles = StyleSheet.create({
     marginHorizontal: 24,
     marginBottom: 20,
   },
-  scrollContent: { paddingHorizontal: 28, paddingBottom: 40 },
+  scrollContent: { paddingHorizontal: 28, paddingBottom: 40, width: "100%", maxWidth: 520, alignSelf: "center"  },
   qrCard: {
     backgroundColor: "#F4F4F6",
     borderRadius: 24,
@@ -235,17 +250,20 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   rowDivider: { height: 1, backgroundColor: "#F2F2F7" },
-  infoLabel: { fontSize: 14, fontFamily: "Helvetica-three", color: "#8A8A8F" },
-  infoValue: { fontSize: 15, fontFamily: "Helvetica-three", color: "#1C1C1E" },
+  infoLabel: { fontSize: 14, fontFamily: "Helvetica-three", color: "#8A8A8F", flexShrink: 0, marginRight: 16  },
+  infoValue: { fontSize: 15, fontFamily: "Helvetica-three", color: "#1C1C1E", flex: 1, textAlign: "right"  },
   infoValueHighlight: {
     fontSize: 15,
     fontFamily: "Helvetica-three",
     color: "#3A3F47",
     fontWeight: "700",
+    flex: 1,
+    textAlign: "right",
   },
   doneButton: {
     backgroundColor: "#6C7075",
-    height: 50,
+    minHeight: 50,
+    paddingVertical: 12,
     borderRadius: 25,
     alignItems: "center",
     justifyContent: "center",

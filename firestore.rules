@@ -1,0 +1,58 @@
+rules_version = '2';
+
+// Server-side enforcement of the admin/staff split the app shows in its UI.
+// The Firebase config ships inside the app bundle, so these rules — not the
+// hidden buttons — are what actually stop staff from writing data.
+//
+// Deploy with:  firebase deploy --only firestore:rules
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Roles are assigned from the Firebase console / Admin SDK only.
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    match /products/{productId} {
+      allow read: if signedIn();
+
+      // New products use their QR code as the document ID, so Firestore
+      // itself guarantees one product per QR (see ProductService.saveProduct).
+      allow create: if isAdmin()
+        && productId == request.resource.data.qrCode
+        && request.resource.data.keys().hasAll([
+             'itemName', 'assetCode', 'qrCode', 'brand', 'category',
+             'unit', 'purchaseDate', 'location', 'createdAt'
+           ])
+        && request.resource.data.qrCode is string
+        && request.resource.data.qrCode.size() > 0
+        && request.resource.data.createdAt == request.time;
+
+      // The QR code and creation time are fixed once a product exists.
+      allow update: if isAdmin()
+        && !request.resource.data.diff(resource.data)
+             .affectedKeys().hasAny(['qrCode', 'createdAt']);
+
+      allow delete: if isAdmin();
+    }
+
+    match /generatedCodes/{codeId} {
+      allow read, create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

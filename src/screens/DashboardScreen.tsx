@@ -23,27 +23,24 @@ type Props = NativeStackScreenProps<RootStackParamList, "Dashboard">;
 
 const GRID_GAP = 10;
 const GRID_HORIZONTAL_PADDING = 20;
-const MIN_BUTTON_SIZE = 130;
+const GRID_VERTICAL_PADDING = 8;
+// Low enough that narrow (<320pt) phones keep 2 columns, and short phones
+// can shrink the grid to fit instead of cutting off the bottom row.
+const MIN_BUTTON_SIZE = 100;
 const MAX_BUTTON_SIZE = 200;
+// Below this window height, use a slimmer footer to give the grid room.
+const COMPACT_HEIGHT = 700;
 
 export default function DashboardScreen({ navigation }: Props) {
-  const { isAdmin, loading } = useAuth();
+  const { isAdmin, isStaff, user, loading } = useAuth();
+  const hasNoRole = !loading && !!user && !isAdmin && !isStaff;
   const [logoLoaded, setLogoLoaded] = useState(false);
   const { width, height } = useWindowDimensions();
 
-  const columns = width >= 700 ? 4 : width >= 500 ? 3 : 2;
-
-  const availableWidth =
-    width - GRID_HORIZONTAL_PADDING * 4 - GRID_GAP * (columns - 3);
-  const rawButtonSize = availableWidth / columns;
-  const buttonSize = Math.min(
-    Math.max(rawButtonSize, MIN_BUTTON_SIZE),
-    MAX_BUTTON_SIZE,
-  );
-
-  const buttonRadius = buttonSize * 0.25;
-  const iconSize = buttonSize * 0.2;
-  const buttonFontSize = Math.max(14, Math.min(18, buttonSize * 0.11));
+  // Height of the area between the greeting and the footer, measured on
+  // layout, so the grid can be sized to fit it.
+  const [gridAreaHeight, setGridAreaHeight] = useState<number | null>(null);
+  const isCompact = height < COMPACT_HEIGHT;
 
   const handleLogout = () => {
     Alert.alert("Log Out", "Are you sure you want to log out?", [
@@ -52,8 +49,16 @@ export default function DashboardScreen({ navigation }: Props) {
         text: "Log Out",
         style: "destructive",
         onPress: async () => {
-          await AuthService.logout();
-          navigation.replace("Login");
+          try {
+            await AuthService.logout();
+            navigation.replace("Login");
+          } catch (error) {
+            console.error("Logout failed:", error);
+            Alert.alert(
+              "Log Out Failed",
+              "Could not log out. Please check your connection and try again.",
+            );
+          }
         },
       },
     ]);
@@ -81,7 +86,7 @@ export default function DashboardScreen({ navigation }: Props) {
     isAdmin && {
       key: "inventory",
       icon: "boxes",
-      label: "Inventory",
+      label: "Export Inventory",
       onPress: () => navigation.navigate("Inventory"),
     },
   ].filter(Boolean) as {
@@ -91,15 +96,54 @@ export default function DashboardScreen({ navigation }: Props) {
     onPress: () => void;
   }[];
 
+  // Columns that divide the buttons evenly: 2 on phones, all in one row on
+  // wide screens (never 3 + 1 orphan for the admin's 4 buttons).
+  const itemCount = Math.max(menuItems.length, 1);
+  const columns = width >= 700 ? Math.min(4, itemCount) : Math.min(2, itemCount);
+  const rows = Math.ceil(itemCount / columns);
+
+  // Size buttons to fit BOTH the width and the measured height, so short
+  // phones show every row without scrolling. Scroll remains a fallback.
+  const sizeFromWidth =
+    (width - GRID_HORIZONTAL_PADDING * 2 - GRID_GAP * (columns - 1)) / columns;
+  const sizeFromHeight =
+    gridAreaHeight === null
+      ? Infinity
+      : (gridAreaHeight - GRID_VERTICAL_PADDING * 2 - GRID_GAP * (rows - 1)) /
+        rows;
+  const buttonSize = Math.floor(
+    Math.min(
+      Math.max(Math.min(sizeFromWidth, sizeFromHeight), MIN_BUTTON_SIZE),
+      MAX_BUTTON_SIZE,
+    ),
+  );
+
+  const buttonRadius = buttonSize * 0.25;
+  const iconSize = buttonSize * 0.2;
+  const buttonFontSize = Math.max(13, Math.min(18, buttonSize * 0.11));
+
+  const logoWidth = isCompact ? 110 : 140;
+  const logoHeight = isCompact ? 60 : 80;
+
   return (
     <SafeAreaView style={styles.container}>
       {/* Top Header Bar */}
       <View style={styles.header}>
         <View>
-          <Text style={styles.headerTitle}>Inventory</Text>
-          <Text style={styles.headerTitleSub}>Dashboard</Text>
+          <Text style={styles.headerTitle} maxFontSizeMultiplier={1.3}>
+            Inventory
+          </Text>
+          <Text style={styles.headerTitleSub} maxFontSizeMultiplier={1.3}>
+            Dashboard
+          </Text>
         </View>
-        <TouchableOpacity onPress={handleLogout} style={styles.headerButton}>
+        <TouchableOpacity
+          onPress={handleLogout}
+          style={styles.headerButton}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="Log out"
+        >
           <Flaticon name="exit" size={24} color="#8E8E93" />
         </TouchableOpacity>
       </View>
@@ -123,8 +167,22 @@ export default function DashboardScreen({ navigation }: Props) {
               {getTimeBasedGreeting()},{" "}
             </Text>
             <Text style={styles.greetingRole} maxFontSizeMultiplier={1.3}>
-              {isAdmin ? "Admin" : "Guest"}!
+              {isAdmin ? "Admin" : isStaff ? "Staff" : "Guest"}!
             </Text>
+            {hasNoRole && (
+              <Text
+                maxFontSizeMultiplier={1.3}
+                style={{
+                  marginTop: 6,
+                  fontSize: 13,
+                  color: "#B3261E",
+                  fontFamily: "Helvetica-three",
+                }}
+              >
+                Your account has no role assigned. Contact an administrator
+                for access.
+              </Text>
+            )}
           </>
         )}
       </View>
@@ -136,15 +194,26 @@ export default function DashboardScreen({ navigation }: Props) {
         </View>
       ) : (
         <ScrollView
-          contentContainerStyle={[
-            styles.menuContainer,
-            { minHeight: height * 0.4 },
-          ]}
+          style={styles.menuScroll}
+          contentContainerStyle={styles.menuContainer}
+          onLayout={(e) => setGridAreaHeight(e.nativeEvent.layout.height)}
+          showsVerticalScrollIndicator={false}
         >
-          <View style={[styles.grid, { gap: GRID_GAP }]}>
+          <View
+            style={[
+              styles.grid,
+              {
+                gap: GRID_GAP,
+                // Hide until measured so buttons don't visibly resize.
+                opacity: gridAreaHeight === null ? 0 : 1,
+              },
+            ]}
+          >
             {menuItems.map((item) => (
               <TouchableOpacity
                 key={item.key}
+                accessibilityRole="button"
+                accessibilityLabel={item.label}
                 style={[
                   styles.menuButton,
                   {
@@ -174,12 +243,22 @@ export default function DashboardScreen({ navigation }: Props) {
         </ScrollView>
       )}
 
-      <View style={styles.footer}>
-        <View style={styles.logoWrapper}>
+      <View
+        style={[styles.footer, { paddingVertical: isCompact ? 14 : 30 }]}
+      >
+        <View
+          style={[
+            styles.logoWrapper,
+            { width: logoWidth, height: logoHeight },
+          ]}
+        >
           {!logoLoaded && <View style={styles.logoSkeleton} />}
           <Image
             source={require("../../assets/logo/logo-ac.png")}
-            style={styles.logoImage}
+            style={[
+              styles.logoImage,
+              { width: logoWidth, height: logoHeight },
+            ]}
             onLoad={() => setLogoLoaded(true)}
             fadeDuration={0}
           />
@@ -224,9 +303,13 @@ const styles = StyleSheet.create({
     marginHorizontal: 24,
     marginBottom: 20,
   },
+  menuScroll: {
+    flex: 1,
+  },
   menuContainer: {
     flexGrow: 1,
     paddingHorizontal: GRID_HORIZONTAL_PADDING,
+    paddingVertical: GRID_VERTICAL_PADDING,
     justifyContent: "center",
   },
   grid: {
@@ -238,6 +321,8 @@ const styles = StyleSheet.create({
   menuButton: {
     flexDirection: "column-reverse",
     backgroundColor: "#6C7075",
+    // Keeps wide labels like "Export Inventory" off the edges.
+    paddingHorizontal: 8,
     alignItems: "center",
     justifyContent: "center",
     shadowColor: "#000",
@@ -264,7 +349,7 @@ const styles = StyleSheet.create({
   greetingText: {
     fontSize: 20,
     fontFamily: "Helvetica-three",
-    color: "#AEAEB2",
+    color: "#76767C", // 4.5:1 on white (was #AEAEB2, 2.2:1)
     textTransform: "uppercase",
     letterSpacing: 1.2,
   },

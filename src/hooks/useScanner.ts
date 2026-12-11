@@ -1,25 +1,35 @@
 import { useState, useRef, useEffect } from "react";
 import { Alert } from "react-native";
 import { ProductService } from "../services/ProductService";
+import { QrCodeService } from "../services/QrCodeService";
 import { isValidAssetCodeFormat } from "../utils/qr";
 import type { Product } from "../types/Product";
 
-const TARGET_SIZE = 240;
-const MIN_QR_SIZE = 110;
+const ALIGN_TOLERANCE = 30;
+// A QR must fill at least this share of the frame (110pt of the original
+// 240pt frame), so the distance check scales with the frame on tablets.
+const MIN_QR_RATIO = 110 / 240;
 const MULTI_QR_WINDOW_MS = 400;
 const RESULT_DELAY_MS = 800;
 
+/** The on-screen scan frame, in the CameraView's coordinate space. */
+export interface TargetRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 interface UseScannerParams {
-  screenWidth: number;
-  screenHeight: number;
+  /** Measured from the rendered frame; null until layout completes. */
+  targetRect: TargetRect | null;
   isAdmin: boolean;
   onNavigateToRegister: (scannedCode: string) => void;
   onNavigateToDetails: (product: Product) => void;
 }
 
 export function useScanner({
-  screenWidth,
-  screenHeight,
+  targetRect,
   isAdmin,
   onNavigateToRegister,
   onNavigateToDetails,
@@ -40,7 +50,13 @@ export function useScanner({
     };
   }, []);
 
+  // Synchronous lock: the camera fires several events for one QR before the
+  // `scanned` state re-renders, so a state check alone lets duplicates through
+  // (multiple Firestore lookups and stacked navigations).
+  const scanLockRef = useRef(false);
+
   const resetScannerState = () => {
+    scanLockRef.current = false;
     setScanned(false);
     setIsAligned(false);
     setIsCheckingDB(false);
@@ -49,7 +65,7 @@ export function useScanner({
   };
 
   const handleBarcodeScanned = async (event: any) => {
-    if (scanned) return;
+    if (scanned || scanLockRef.current) return;
 
     const { bounds, data } = event;
     if (!bounds) return;
@@ -74,17 +90,20 @@ export function useScanner({
     }
 
     // 2. Distance check
-    if (size.width < MIN_QR_SIZE || size.height < MIN_QR_SIZE) {
+    const minQrSize = (targetRect?.width ?? 240) * MIN_QR_RATIO;
+    if (size.width < minQrSize || size.height < minQrSize) {
       setGuideText("Move closer to fill the box");
       setIsAligned(false);
       return;
     }
 
-    // 3. Bounds/alignment check
-    const targetLeft = (screenWidth - TARGET_SIZE) / 2;
-    const targetTop = (screenHeight - TARGET_SIZE) / 2;
-    const targetRight = targetLeft + TARGET_SIZE;
-    const targetBottom = targetTop + TARGET_SIZE;
+    // 3. Bounds/alignment check against where the frame is actually drawn
+    //    (the overlay rows are not symmetric, so it is not screen-centred).
+    if (!targetRect) return;
+    const targetLeft = targetRect.x;
+    const targetTop = targetRect.y;
+    const targetRight = targetLeft + targetRect.width;
+    const targetBottom = targetTop + targetRect.height;
 
     const qrLeft = origin.x;
     const qrTop = origin.y;
@@ -92,10 +111,10 @@ export function useScanner({
     const qrBottom = qrTop + size.height;
 
     const insideBox =
-      qrLeft >= targetLeft - 30 &&
-      qrRight <= targetRight + 30 &&
-      qrTop >= targetTop - 30 &&
-      qrBottom <= targetBottom + 30;
+      qrLeft >= targetLeft - ALIGN_TOLERANCE &&
+      qrRight <= targetRight + ALIGN_TOLERANCE &&
+      qrTop >= targetTop - ALIGN_TOLERANCE &&
+      qrBottom <= targetBottom + ALIGN_TOLERANCE;
 
     if (!insideBox) {
       setGuideText("Center the QR code in the box");
@@ -105,6 +124,7 @@ export function useScanner({
 
     // 4. Format validation — only accept codes this app actually generated
     if (!isValidAssetCodeFormat(rawQrPayload)) {
+      scanLockRef.current = true;
       setIsAligned(true);
       setScanned(true);
       Alert.alert(
@@ -116,6 +136,7 @@ export function useScanner({
     }
 
     // 5. Locked — check Firestore
+    scanLockRef.current = true;
     setIsAligned(true);
     setGuideText("Target Lock! Checking Database...");
     setScanned(true);
@@ -123,6 +144,12 @@ export function useScanner({
 
     try {
       const product = await ProductService.findProductByQRCode(rawQrPayload);
+      // Unregistered code: only accept it for registration if this system
+      // actually issued it (matching the ASYA-#### format is not enough).
+      const isIssuedCode =
+        !product && isAdmin
+          ? await QrCodeService.isGeneratedCode(rawQrPayload)
+          : true;
 
       setTimeout(() => {
         if (!isMountedRef.current) return;
@@ -138,6 +165,14 @@ export function useScanner({
               "Access Restricted",
               "This QR code isn't registered yet. Only admins can add new products.",
               [{ text: "OK", onPress: resetScannerState }],
+            );
+            return;
+          }
+          if (!isIssuedCode) {
+            Alert.alert(
+              "Unknown QR Code",
+              "This code was not generated by this system's QR Generator, so it can't be registered.",
+              [{ text: "Scan Another", onPress: resetScannerState }],
             );
             return;
           }

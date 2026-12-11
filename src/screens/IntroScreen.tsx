@@ -1,14 +1,17 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { View, StyleSheet, TouchableOpacity, Text } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useVideoPlayer, VideoView } from "expo-video";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/types";
+import { useAuth } from "../hooks/useAuth";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Intro">;
 
 export default function IntroScreen({ navigation }: Props) {
-  const [hasNavigated, setHasNavigated] = useState(false);
+  const { user, loading } = useAuth();
+  const [introDone, setIntroDone] = useState(false);
+  const hasNavigatedRef = useRef(false);
 
   const player = useVideoPlayer(
     require("../../assets/video/splashv2.mp4"),
@@ -17,16 +20,20 @@ export default function IntroScreen({ navigation }: Props) {
     },
   );
 
-  const goToLogin = () => {
-    if (hasNavigated) return;
-    setHasNavigated(true);
-    navigation.replace("Login");
-  };
+  const finishIntro = () => setIntroDone(true);
 
   useEffect(() => {
-    const subscription = player.addListener("playToEnd", goToLogin);
+    const subscription = player.addListener("playToEnd", finishIntro);
     return () => subscription.remove();
   }, [player]);
+
+  // Once the intro ends (or is skipped) and Firebase has restored any
+  // persisted session, skip the login screen for already-signed-in users.
+  useEffect(() => {
+    if (!introDone || loading || hasNavigatedRef.current) return;
+    hasNavigatedRef.current = true;
+    navigation.replace(user ? "Dashboard" : "Login");
+  }, [introDone, loading, user, navigation]);
 
   return (
     <View style={styles.container}>
@@ -39,7 +46,7 @@ export default function IntroScreen({ navigation }: Props) {
 
       <SafeAreaView style={styles.skipContainer}>
         <TouchableOpacity
-          onPress={goToLogin}
+          onPress={finishIntro}
           style={styles.skipButton}
           activeOpacity={0.8}
         >

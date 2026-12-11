@@ -7,6 +7,7 @@ import {
   Image,
   KeyboardAvoidingView,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -47,7 +48,8 @@ export default function LoginScreen({ navigation }: Props) {
     setGeneralError("");
 
     const cleanEmail = email.trim();
-    const cleanPassword = password.trim();
+    // Never trim passwords: leading/trailing spaces can be part of a valid one.
+    const rawPassword = password;
 
     let hasError = false;
 
@@ -59,7 +61,7 @@ export default function LoginScreen({ navigation }: Props) {
       hasError = true;
     }
 
-    if (!isRequired(cleanPassword)) {
+    if (!isRequired(rawPassword)) {
       setPasswordError("Password is required");
       hasError = true;
     }
@@ -68,7 +70,7 @@ export default function LoginScreen({ navigation }: Props) {
     setLoading(true);
 
     try {
-      await AuthService.login(cleanEmail, cleanPassword);
+      await AuthService.login(cleanEmail, rawPassword);
 
       navigation.replace("Dashboard");
     } catch (error: unknown) {
@@ -127,109 +129,133 @@ export default function LoginScreen({ navigation }: Props) {
         behavior={Platform.OS === "ios" ? "padding" : "height"}
         style={styles.keyboardView}
       >
-        <View style={styles.formContainer}>
-          {/* Title */}
-          <Text style={styles.loginTitle}>Log in</Text>
+        {/* Scrollable so the Sign In button stays reachable on short
+            screens with the keyboard open; on tall screens the content
+            fills the view and nothing scrolls. */}
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          bounces={false}
+        >
+          <View style={styles.formContainer}>
+            {/* Title */}
+            <Text style={styles.loginTitle} maxFontSizeMultiplier={1.3}>
+              Log in
+            </Text>
 
-          {/* Email Address Input */}
-          <View style={[styles.inputWrapper, emailError && styles.inputError]}>
-            <View style={styles.iconContainer}>
-              <Flaticon name="atSign" size={20} color="#8A8A8F" noFade />
+            {/* Email Address Input */}
+            <View style={[styles.inputWrapper, emailError && styles.inputError]}>
+              <View style={styles.iconContainer}>
+                <Flaticon name="atSign" size={20} color="#8A8A8F" noFade />
+              </View>
+              <TextInput
+                style={styles.inputField}
+                placeholder="E-mail address"
+                placeholderTextColor="#76767C"
+                value={email}
+                onChangeText={handleEmailChange}
+                autoCapitalize="none"
+                keyboardType="email-address"
+                autoCorrect={false}
+                editable={!loading}
+                returnKeyType="next"
+                blurOnSubmit={false}
+                onSubmitEditing={() => passwordRef.current?.focus()}
+                textContentType="emailAddress"
+                autoComplete="email"
+                maxFontSizeMultiplier={1.3}
+              />
             </View>
-            <TextInput
-              style={styles.inputField}
-              placeholder="E-mail address"
-              placeholderTextColor="#8A8A8F"
-              value={email}
-              onChangeText={handleEmailChange}
-              autoCapitalize="none"
-              keyboardType="email-address"
-              autoCorrect={false}
-              editable={!loading}
-              returnKeyType="next"
-              blurOnSubmit={false}
-              onSubmitEditing={() => passwordRef.current?.focus()}
-              textContentType="emailAddress"
-              autoComplete="email"
-            />
-          </View>
 
-          <ErrorText message={emailError} />
+            <ErrorText message={emailError} />
 
-          {/* Password Input */}
-          <View
-            style={[styles.inputWrapper, passwordError && styles.inputError]}
-          >
-            <View style={styles.iconContainer}>
-              <Flaticon name="key" size={20} />
+            {/* Password Input */}
+            <View
+              style={[styles.inputWrapper, passwordError && styles.inputError]}
+            >
+              <View style={styles.iconContainer}>
+                <Flaticon name="key" size={20} />
+              </View>
+              <TextInput
+                ref={passwordRef}
+                style={styles.inputField}
+                placeholder="Password"
+                placeholderTextColor="#76767C"
+                value={password}
+                onChangeText={handlePasswordChange}
+                secureTextEntry={secureText}
+                autoCapitalize="none"
+                autoCorrect={false}
+                editable={!loading}
+                returnKeyType="go"
+                onSubmitEditing={handleLogin}
+                textContentType="password"
+                autoComplete="current-password"
+                maxFontSizeMultiplier={1.3}
+              />
+              {/* Password visibility toggle */}
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={
+                  secureText ? "Show password" : "Hide password"
+                }
+                onPress={() => setSecureText(!secureText)}
+                style={styles.eyeIconContainer}
+                disabled={loading}
+              >
+                <Feather
+                  name={secureText ? "eye-off" : "eye"}
+                  size={20}
+                  color="#8A8A8F"
+                />
+              </TouchableOpacity>
             </View>
-            <TextInput
-              ref={passwordRef}
-              style={styles.inputField}
-              placeholder="Password"
-              placeholderTextColor="#8A8A8F"
-              value={password}
-              onChangeText={handlePasswordChange}
-              secureTextEntry={secureText}
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!loading}
-              returnKeyType="go"
-              onSubmitEditing={handleLogin}
-              textContentType="password"
-              autoComplete="current-password"
-            />
-            {/* Password visibility toggle */}
+
+            <ErrorText message={passwordError} />
+
+            {generalError ? (
+              <View style={styles.generalErrorContainer}>
+                <Flaticon name="warning" size={16} color="#FF3B30" noFade />
+                <Text
+                  style={styles.generalErrorText}
+                  maxFontSizeMultiplier={1.3}
+                >
+                  {generalError}
+                </Text>
+              </View>
+            ) : null}
+
+            {/* Log In Button */}
             <TouchableOpacity
               accessibilityRole="button"
-              accessibilityLabel={
-                secureText ? "Show password" : "Hide password"
-              }
-              onPress={() => setSecureText(!secureText)}
-              style={styles.eyeIconContainer}
+              accessibilityLabel="Log in"
+              style={[styles.loginButton, loading && styles.buttonDisabled]}
+              onPress={handleLogin}
+              activeOpacity={0.8}
               disabled={loading}
             >
-              <Feather
-                name={secureText ? "eye-off" : "eye"}
-                size={20}
-                color="#8A8A8F"
-              />
+              {loading ? (
+                <ActivityIndicator color="#FFFFFF" size="small" />
+              ) : (
+                <Text
+                  style={styles.loginButtonText}
+                  maxFontSizeMultiplier={1.3}
+                >
+                  Sign In
+                </Text>
+              )}
             </TouchableOpacity>
           </View>
 
-          <ErrorText message={passwordError} />
-
-          {generalError ? (
-            <View style={styles.generalErrorContainer}>
-              <Flaticon name="warning" size={16} color="#FF3B30" noFade />
-              <Text style={styles.generalErrorText}>{generalError}</Text>
-            </View>
-          ) : null}
-
-          {/* Log In Button */}
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel="Log in"
-            style={[styles.loginButton, loading && styles.buttonDisabled]}
-            onPress={handleLogin}
-            activeOpacity={0.8}
-            disabled={loading}
-          >
-            {loading ? (
-              <ActivityIndicator color="#FFFFFF" size="small" />
-            ) : (
-              <Text style={styles.loginButtonText}>Sign In</Text>
-            )}
-          </TouchableOpacity>
-        </View>
+          <View style={styles.footer}>
+            <Image
+              source={require("../../assets/logo/logo-ac.png")}
+              style={styles.logoImage}
+            />
+          </View>
+        </ScrollView>
       </KeyboardAvoidingView>
-
-      <View style={styles.footer}>
-        <Image
-          source={require("../../assets/logo/logo-ac.png")}
-          style={styles.logoImage}
-        />
-      </View>
     </SafeAreaView>
   );
 }
@@ -241,20 +267,27 @@ const styles = StyleSheet.create({
   },
   keyboardView: {
     flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
     justifyContent: "space-between",
   },
   formContainer: {
-    flex: 1,
+    flexGrow: 1,
     justifyContent: "center",
+    width: "100%",
+    // Keep a comfortable form width on tablets.
+    maxWidth: 420,
+    alignSelf: "center",
     paddingHorizontal: 35,
-    marginTop: -40,
+    paddingVertical: 24,
   },
   loginTitle: {
     fontSize: 32,
     fontWeight: "600",
     color: "#55555C",
     marginBottom: 40,
-    fontFamily: Platform.OS === "ios" ? "Helvetica-one" : "Helvetica-one",
+    fontFamily: "Helvetica-one",
   },
   inputWrapper: {
     flexDirection: "row",
@@ -262,7 +295,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#C7C7CC",
     borderRadius: 25,
-    height: 52,
+    // minHeight (not height) so larger system text grows the field
+    // instead of being clipped.
+    minHeight: 52,
     marginBottom: 20,
     backgroundColor: "#FFFFFF",
     paddingHorizontal: 15,
@@ -281,7 +316,7 @@ const styles = StyleSheet.create({
     color: "#1C1C1E",
     fontSize: 16,
     fontWeight: "400",
-    height: "100%",
+    paddingVertical: 12,
     fontFamily: "Helvetica-three",
   },
   eyeIconContainer: {
@@ -304,7 +339,8 @@ const styles = StyleSheet.create({
   },
   loginButton: {
     backgroundColor: "#6C7075",
-    height: 52,
+    minHeight: 52,
+    paddingVertical: 12,
     borderRadius: 25,
     alignItems: "center",
     justifyContent: "center",

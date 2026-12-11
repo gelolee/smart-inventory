@@ -4,7 +4,6 @@ import { RootStackParamList } from "./types";
 import LoginScreen from "../screens/LoginScreen";
 import DashboardScreen from "../screens/DashboardScreen";
 import AddQrCode from "../screens/AddQrCode";
-import PrintPreviewScreen from "../screens/PrintPreviewScreen";
 import RegisterProductScreen from "../screens/RegisterProductScreen";
 import QRScannerScreen from "../screens/QRScannerScreen";
 import ProductDetails from "../screens/ProductDetailsScreen";
@@ -35,11 +34,6 @@ export default function AppNavigator() {
       <Stack.Screen
         name="AddQr"
         component={AddQrCode}
-        options={{ headerShown: false }}
-      />
-      <Stack.Screen
-        name="PrintPreview"
-        component={PrintPreviewScreen}
         options={{ headerShown: false }}
       />
       <Stack.Screen

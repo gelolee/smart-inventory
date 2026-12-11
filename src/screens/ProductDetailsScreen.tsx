@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   View,
   Text,
@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   FlatList,
   Animated,
+  TextInput,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import QRCode from "react-native-qrcode-svg";
@@ -71,17 +72,37 @@ export default function ProductsScreen({ navigation }: Props) {
   const { loading: authLoading, user } = useAuth();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [search, setSearch] = useState("");
+
+  const filteredProducts = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    if (!term) return products;
+    return products.filter((p) =>
+      [p.itemName, p.assetCode, p.brand, p.category, p.location].some((v) =>
+        (v || "").toLowerCase().includes(term),
+      ),
+    );
+  }, [products, search]);
 
   useEffect(() => {
-    if (authLoading || !user) return;
+    if (authLoading) return;
+    if (!user) {
+      // Signed out: don't leave the skeleton spinning forever.
+      setLoading(false);
+      setLoadError(true);
+      return;
+    }
 
     const unsubscribe = ProductService.subscribeToProducts(
       (list) => {
         setProducts(list);
+        setLoadError(false);
         setLoading(false);
       },
       (error) => {
         console.error("Firestore products read error:", error);
+        setLoadError(true);
         setLoading(false);
       },
     );
@@ -133,21 +154,44 @@ export default function ProductsScreen({ navigation }: Props) {
         <TouchableOpacity
           onPress={() => navigation.goBack()}
           style={styles.headerBtn}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
         >
           <Flaticon name="back" size={22} color="#8A8A8F" />
         </TouchableOpacity>
 
-        <Text style={styles.headerTitle}>Products</Text>
+        <Text style={styles.headerTitle} maxFontSizeMultiplier={1.3}>Products</Text>
 
         <TouchableOpacity
           onPress={() => navigation.navigate("Dashboard")}
           style={styles.headerBtn}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Go to dashboard"
         >
           <Flaticon name="house" size={22} color="#8A8A8F" />
         </TouchableOpacity>
       </View>
 
       <View style={styles.divider} />
+
+      {!loading && !loadError && products.length > 0 && (
+        <View style={styles.searchWrapper}>
+          <TextInput
+            maxFontSizeMultiplier={1.3}
+            style={styles.searchInput}
+            placeholder="Search name, asset code, brand, location"
+            placeholderTextColor="#76767C"
+            value={search}
+            onChangeText={setSearch}
+            autoCorrect={false}
+            autoCapitalize="none"
+            clearButtonMode="while-editing"
+            accessibilityLabel="Search products"
+          />
+        </View>
+      )}
 
       {/* CONTENT FEED */}
       {loading ? (
@@ -158,7 +202,8 @@ export default function ProductsScreen({ navigation }: Props) {
         </View>
       ) : (
         <FlatList
-          data={products}
+          data={filteredProducts}
+          keyboardShouldPersistTaps="handled"
           keyExtractor={(item) => item.id}
           renderItem={renderProductCard}
           contentContainerStyle={styles.listContent}
@@ -166,7 +211,11 @@ export default function ProductsScreen({ navigation }: Props) {
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <Text style={styles.emptyText}>
-                No products found in inventory.
+                {loadError
+                  ? "Couldn't load products. Check your connection and try again."
+                  : search.trim()
+                    ? `No products match "${search.trim()}".`
+                    : "No products found in inventory."}
               </Text>
             </View>
           }
@@ -206,6 +255,9 @@ const styles = StyleSheet.create({
   listContent: {
     paddingHorizontal: 24,
     paddingBottom: 30,
+    width: "100%",
+    maxWidth: 520,
+    alignSelf: "center",
   },
   card: {
     flexDirection: "row",
@@ -247,6 +299,24 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
+  },
+  searchWrapper: {
+    paddingHorizontal: 24,
+    marginBottom: 12,
+    width: "100%",
+    maxWidth: 520,
+    alignSelf: "center",
+  },
+  searchInput: {
+    minHeight: 44,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: "#E5E5EA",
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    fontSize: 15,
+    color: "#1C1C1E",
+    fontFamily: "Helvetica-three",
   },
   emptyContainer: {
     alignItems: "center",

@@ -10,21 +10,22 @@ import {
   TouchableWithoutFeedback,
   Keyboard,
   FlatList,
+  ScrollView,
   Alert,
   ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import QRCode from "react-native-qrcode-svg";
 import Flaticon from "../components/Flaticon";
-import { collection, query, where, getDocs, addDoc } from "firebase/firestore";
-import { db } from "../config/firebase";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/types";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import * as FileSystem from "expo-file-system/legacy";
-import { SvgXml } from "react-native-svg";
-import { generateAssetCode } from "../utils/qr";
+import {
+  QrCodeService,
+  CodePoolExhaustedError,
+} from "../services/QrCodeService";
 
 type Props = NativeStackScreenProps<RootStackParamList, "AddQr">;
 
@@ -38,14 +39,26 @@ export default function QRGeneratorScreen({ navigation }: Props) {
   const [isGenerating, setIsGenerating] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
 
+  // Every generated code must have its image captured before the PDF is
+  // built; otherwise the printed sheet silently misses codes.
+  const allQrImagesReady =
+    generatedCodes.length > 0 &&
+    generatedCodes.every((code) => qrImages.some((qr) => qr.code === code));
+
   const handleDownloadPdf = async () => {
     if (isExportingPdf || generatedCodes.length === 0) return;
+    if (!allQrImagesReady) {
+      Alert.alert("Please wait", "QR codes are still being prepared.");
+      return;
+    }
     setIsExportingPdf(true);
 
     try {
-      // Build the QR grid as HTML — using a public QR image service so
-      // expo-print can render actual scannable images inside the PDF.
-      const qrCardsHtml = qrImages
+      // Build the QR grid as HTML from the PNGs captured off the on-screen
+      // QR components, in the same order the codes were generated.
+      const qrCardsHtml = generatedCodes
+        .map((code) => qrImages.find((qr) => qr.code === code))
+        .filter((qr): qr is { code: string; base64: string } => !!qr)
         .map(
           (qr) => `
           <div class="qr-card">
@@ -83,7 +96,8 @@ export default function QRGeneratorScreen({ navigation }: Props) {
       const uri = pdf.uri;
       const base64 = pdf.base64;
       const fileName = `qr_codes_${Date.now()}.pdf`;
-      const appPdfUri = FileSystem.documentDirectory + fileName;
+      // Cache dir: the OS can reclaim it, so exported PDFs don't pile up.
+      const appPdfUri = FileSystem.cacheDirectory + fileName;
       await FileSystem.writeAsStringAsync(appPdfUri, base64!, {
         encoding: FileSystem.EncodingType.Base64,
       });
@@ -174,48 +188,24 @@ export default function QRGeneratorScreen({ navigation }: Props) {
     setIsGenerating(true);
 
     try {
-      const productsRef = collection(db as any, "products");
-      const generatedCodesRef = collection(db as any, "generatedCodes");
-      const codes: string[] = [];
+      const codes = await QrCodeService.generateUniqueCodes(count);
 
-      while (codes.length < count) {
-        const candidate = generateAssetCode();
-        if (codes.includes(candidate)) continue; // avoid dupes within this same batch
-
-        const productCheck = query(
-          productsRef,
-          where("assetCode", "==", candidate),
-        );
-        const generatedCheck = query(
-          generatedCodesRef,
-          where("code", "==", candidate),
-        );
-        const [productSnap, generatedSnap] = await Promise.all([
-          getDocs(productCheck),
-          getDocs(generatedCheck),
-        ]);
-        if (productSnap.empty && generatedSnap.empty) {
-          codes.push(candidate);
-        }
-      }
-
-      await Promise.all(
-        codes.map((code) =>
-          addDoc(generatedCodesRef, {
-            code,
-            generatedAt: new Date().toISOString(),
-          }),
-        ),
-      );
-
+      setQrImages([]);
       setGeneratedCodes(codes);
       setShowQRGrid(true);
     } catch (error) {
       console.error("QR generation failed:", error);
-      Alert.alert(
-        "Error",
-        "Something went wrong generating the codes. Please try again.",
-      );
+      if (error instanceof CodePoolExhaustedError) {
+        Alert.alert(
+          "Codes Running Out",
+          "Almost all ASYA-#### asset codes are already in use. Please contact the system administrator.",
+        );
+      } else {
+        Alert.alert(
+          "Error",
+          "Something went wrong generating the codes. Please try again.",
+        );
+      }
     } finally {
       setIsGenerating(false);
     }
@@ -224,6 +214,7 @@ export default function QRGeneratorScreen({ navigation }: Props) {
   const handleReset = () => {
     setShowQRGrid(false);
     setGeneratedCodes([]);
+    setQrImages([]);
     setQuantity("");
   };
 
@@ -234,15 +225,21 @@ export default function QRGeneratorScreen({ navigation }: Props) {
         <TouchableOpacity
           onPress={() => (showQRGrid ? handleReset() : navigation.goBack())}
           style={styles.headerBtn}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
         >
           <Flaticon name="back" size={24} color="#8A8A8F" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>
+        <Text style={styles.headerTitle} maxFontSizeMultiplier={1.3}>
           {showQRGrid ? "Print Preview" : "QR Generator"}
         </Text>
         <TouchableOpacity
           onPress={() => navigation.navigate("Dashboard")}
           style={styles.headerBtn}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Go to dashboard"
         >
           <Flaticon name="house" size={24} color="#8A8A8F" />
         </TouchableOpacity>
@@ -261,6 +258,11 @@ export default function QRGeneratorScreen({ navigation }: Props) {
             data={generatedCodes}
             keyExtractor={(item) => item}
             numColumns={2} // Clean 2-column layout
+            // Render every card up front (max 50) so each QR's getRef fires
+            // and its image is captured for the PDF, even if never scrolled to.
+            initialNumToRender={generatedCodes.length}
+            windowSize={generatedCodes.length}
+            removeClippedSubviews={false}
             columnWrapperStyle={styles.row}
             contentContainerStyle={styles.listContent}
             renderItem={({ item }) => (
@@ -294,21 +296,21 @@ export default function QRGeneratorScreen({ navigation }: Props) {
               style={styles.secondaryButton}
               onPress={handleReset}
             >
-              <Text style={styles.secondaryButtonText}>Back</Text>
+              <Text style={styles.secondaryButtonText} maxFontSizeMultiplier={1.3}>Back</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={[
                 styles.primaryActionButton,
-                isExportingPdf && { opacity: 0.6 },
+                (isExportingPdf || !allQrImagesReady) && { opacity: 0.6 },
               ]}
               onPress={handleDownloadPdf}
-              disabled={isExportingPdf}
+              disabled={isExportingPdf || !allQrImagesReady}
             >
-              {isExportingPdf ? (
+              {isExportingPdf || !allQrImagesReady ? (
                 <ActivityIndicator color="#FFFFFF" size="small" />
               ) : (
-                <Text style={styles.primaryActionButtonText}>Download PDF</Text>
+                <Text style={styles.primaryActionButtonText} maxFontSizeMultiplier={1.3}>Download PDF</Text>
               )}
             </TouchableOpacity>
           </View>
@@ -320,68 +322,66 @@ export default function QRGeneratorScreen({ navigation }: Props) {
             behavior={Platform.OS === "ios" ? "padding" : "height"}
             style={styles.keyboardContainer}
           >
-            <View style={styles.content}>
-              <Text style={styles.mainPrompt}>
-                Enter the number of{"\n"}QR codes to generate.
-              </Text>
+            {/* Scrollable so Generate stays reachable on short phones with
+                the number pad open. */}
+            <ScrollView
+              contentContainerStyle={styles.formScrollContent}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              <View style={styles.content}>
+                <Text style={styles.mainPrompt}>
+                  Enter the number of{"\n"}QR codes to generate.
+                </Text>
 
-              <View style={styles.formGroup}>
-                <Text style={styles.fieldLabel}>Number of QR Codes</Text>
-                <View style={styles.inputWrapper}>
-                  <TextInput
-                    style={styles.inputField}
-                    placeholder="Enter Quantity"
-                    placeholderTextColor="#AEAEB2"
-                    keyboardType="number-pad"
-                    maxLength={2}
-                    value={quantity}
-                    onChangeText={(text) => {
-                      const numericValue = text.replace(/[^0-9]/g, "");
-                      setQuantity(numericValue);
-                    }}
-                  />
+                <View style={styles.formGroup}>
+                  <Text style={styles.fieldLabel}>Number of QR Codes</Text>
+                  <View style={styles.inputWrapper}>
+                    <TextInput
+                      maxFontSizeMultiplier={1.3}
+                      style={styles.inputField}
+                      placeholder="Enter Quantity"
+                      placeholderTextColor="#76767C"
+                      keyboardType="number-pad"
+                      maxLength={2}
+                      value={quantity}
+                      onChangeText={(text) => {
+                        const numericValue = text.replace(/[^0-9]/g, "");
+                        setQuantity(numericValue);
+                      }}
+                    />
+                  </View>
                 </View>
-              </View>
 
-              <View style={styles.infoRow}>
-                <Flaticon
-                  name="info"
-                  size={16}
-                  color="#8A8A8F"
-                  style={styles.infoIcon}
-                />
-                <Text style={styles.infoText}>
-                  Up to 50 QR codes fit on one A4 page.
-                </Text>
-              </View>
-              <View style={styles.infoRow}>
-                <Flaticon
-                  name="info"
-                  size={16}
-                  color="#8A8A8F"
-                  style={styles.infoIcon}
-                />
-                <Text style={styles.infoText}>
-                  Additional pages will be created automatically if needed.
-                </Text>
-              </View>
+                <View style={styles.infoRow}>
+                  <Flaticon
+                    name="info"
+                    size={16}
+                    color="#8A8A8F"
+                    style={styles.infoIcon}
+                  />
+                  <Text style={styles.infoText}>
+                    Up to 50 QR codes fit on one A4 page.
+                  </Text>
+                </View>
 
-              <TouchableOpacity
-                style={[
-                  styles.generateButton,
-                  (!quantity || isGenerating) && { backgroundColor: "#AEAEB2" },
-                ]}
-                onPress={handleGenerate}
-                disabled={!quantity || isGenerating}
-                activeOpacity={0.8}
-              >
-                {isGenerating ? (
-                  <ActivityIndicator color="#FFFFFF" size="small" />
-                ) : (
-                  <Text style={styles.generateButtonText}>Generate</Text>
-                )}
-              </TouchableOpacity>
-            </View>
+                <TouchableOpacity
+                  style={[
+                    styles.generateButton,
+                    (!quantity || isGenerating) && { backgroundColor: "#AEAEB2" },
+                  ]}
+                  onPress={handleGenerate}
+                  disabled={!quantity || isGenerating}
+                  activeOpacity={0.8}
+                >
+                  {isGenerating ? (
+                    <ActivityIndicator color="#FFFFFF" size="small" />
+                  ) : (
+                    <Text style={styles.generateButtonText} maxFontSizeMultiplier={1.3}>Generate</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
           </KeyboardAvoidingView>
         </TouchableWithoutFeedback>
       )}
@@ -419,10 +419,17 @@ const styles = StyleSheet.create({
     marginHorizontal: 24,
     marginBottom: 20,
   },
+  formScrollContent: {
+    flexGrow: 1,
+    paddingBottom: 24,
+  },
   content: {
-    flex: 1,
+    flexGrow: 1,
     paddingHorizontal: 32,
     paddingTop: 20,
+    width: "100%",
+    maxWidth: 520,
+    alignSelf: "center",
   },
   mainPrompt: {
     fontSize: 22,
@@ -447,7 +454,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#AEAEB2",
     borderRadius: 25,
-    height: 52,
+    minHeight: 52,
     paddingHorizontal: 20,
     backgroundColor: "#FFFFFF",
   },
@@ -456,6 +463,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontFamily: "Helvetica-three",
     color: "#1C1C1E",
+    paddingVertical: 12,
   },
   dropdownIcon: {
     marginLeft: 10,
@@ -479,7 +487,8 @@ const styles = StyleSheet.create({
   },
   generateButton: {
     backgroundColor: "#6C7075",
-    height: 52,
+    minHeight: 52,
+    paddingVertical: 12,
     borderRadius: 25,
     alignItems: "center",
     justifyContent: "center",
@@ -495,6 +504,9 @@ const styles = StyleSheet.create({
   gridContainer: {
     flex: 1,
     paddingHorizontal: 20,
+    width: "100%",
+    maxWidth: 520,
+    alignSelf: "center",
   },
   previewSubtitle: {
     fontSize: 14,
@@ -536,7 +548,8 @@ const styles = StyleSheet.create({
   },
   secondaryButton: {
     flex: 0.3,
-    height: 50,
+    minHeight: 50,
+    paddingVertical: 12,
     borderRadius: 25,
     borderWidth: 1,
     borderColor: "#AEAEB2",
@@ -550,7 +563,8 @@ const styles = StyleSheet.create({
   },
   primaryActionButton: {
     flex: 0.65,
-    height: 50,
+    minHeight: 50,
+    paddingVertical: 12,
     borderRadius: 25,
     backgroundColor: "#6C7075",
     alignItems: "center",

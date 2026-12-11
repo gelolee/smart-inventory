@@ -3,7 +3,6 @@ export type RootStackParamList = {
   Login: undefined;
   Dashboard: undefined;
   AddQr: undefined;
-  PrintPreview: { quantity?: number } | undefined;
   RegisterProduct:
     | {
         scannedCode?: string;
